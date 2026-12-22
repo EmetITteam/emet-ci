@@ -1,0 +1,5 @@
+{
+  "name": "emet-ci-fixture",
+  "private": true,
+  "scripts": { "test": "node --test" }
+}

@@ -1,0 +1,14 @@
+# самоперевірка: обидва шаблони на мінімальних прикладах
+name: selftest
+on:
+  push:
+  pull_request:
+jobs:
+  node:
+    uses: ./.github/workflows/node.yml
+    with:
+      working-directory: fixtures/node
+  python:
+    uses: ./.github/workflows/python.yml
+    with:
+      working-directory: fixtures/python

@@ -1,0 +1,93 @@
+# Спільні перевірки EMET для Node/TypeScript-репо (рішення ITD 22.12.2026: «так, але з урахуванням різниці систем
+# і щоб не блокувало там, де не треба»).
+#
+# Підключення в репо — файл .github/workflows/emet-ci.yml:
+#   on: { pull_request: {}, push: { branches: [master, main] } }
+#   jobs:
+#     emet:
+#       uses: EmetITteam/emet-ci/.github/workflows/node.yml@v1
+#       with: { working-directory: '.' }        # решта — за замовчуванням
+#
+# Що блокує злиття за замовчуванням: ЛИШЕ тести (якщо є скрипт test) і preflight рівня error
+# (секрет у коді, токен в адресі, таблиця без RLS). Решта — попередження в підсумку прогону.
+# Кожен крок пропускається сам, якщо в репо нема того, що він перевіряє.
+name: emet-ci node
+
+on:
+  workflow_call:
+    inputs:
+      working-directory: { type: string, default: '.', description: 'тека з package.json (monorepo: server/, mcp/ …)' }
+      node-version: { type: string, default: '22' }
+      run-tests: { type: boolean, default: true, description: 'npm test, якщо скрипт test є' }
+      tests-blocking: { type: boolean, default: true }
+      run-build: { type: boolean, default: false, description: 'npm run build, якщо скрипт є (Next.js — увімкнути)' }
+      build-blocking: { type: boolean, default: false }
+      audit-level: { type: string, default: 'high', description: 'npm audit --audit-level; none — вимкнути' }
+      audit-blocking: { type: boolean, default: false, description: 'false — лише попередження' }
+      preflight-blocking: { type: boolean, default: true, description: 'блокує лише рівень error, не warn' }
+      timeout-minutes: { type: number, default: 15 }
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # preflight порівнює зміни з головною гілкою
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Що є в репо
+        id: has
+        shell: bash
+        run: |
+          node -e '
+            const fs=require("fs");const p=fs.existsSync("package.json")?JSON.parse(fs.readFileSync("package.json","utf8")):{};const s=p.scripts||{};
+            const out=[
+              "pkg="+(fs.existsSync("package.json")?1:0),
+              "lock="+(fs.existsSync("package-lock.json")?1:0),
+              "test="+(s.test&&!/no test specified/.test(s.test)?1:0),
+              "build="+(s.build?1:0),
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,out.join("\n")+"\n");'
+          root=$(git rev-parse --show-toplevel)
+          if [ -f "$root/scripts/preflight.mjs" ]; then echo "preflight=$root/scripts/preflight.mjs" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Залежності
+        if: steps.has.outputs.pkg == '1'
+        shell: bash
+        run: |
+          if [ "${{ steps.has.outputs.lock }}" = "1" ]; then npm ci; else npm install --no-audit --no-fund; fi
+
+      - name: Тести
+        if: inputs.run-tests && steps.has.outputs.test == '1'
+        continue-on-error: ${{ !inputs.tests-blocking }}
+        run: npm test
+
+      - name: Збірка
+        if: inputs.run-build && steps.has.outputs.build == '1'
+        continue-on-error: ${{ !inputs.build-blocking }}
+        run: npm run build
+
+      - name: Відомі вразливості (npm audit)
+        if: inputs.audit-level != 'none' && steps.has.outputs.lock == '1'
+        continue-on-error: ${{ !inputs.audit-blocking }}
+        run: npm audit --omit=dev --audit-level=${{ inputs.audit-level }}
+
+      # preflight шукає типові дірки (аудит 08): error — блокує, warn — лише в журнал прогону
+      - name: preflight
+        if: steps.has.outputs.preflight != ''
+        continue-on-error: ${{ !inputs.preflight-blocking }}
+        shell: bash
+        run: node "${{ steps.has.outputs.preflight }}" "$(git rev-parse --show-toplevel)"
+
+      - name: preflight не підключено
+        if: steps.has.outputs.preflight == ''
+        shell: bash
+        run: echo "::notice::scripts/preflight.mjs нема в репо — додайте його з шаблону нового проєкту, щоб перевірка дірок працювала"
