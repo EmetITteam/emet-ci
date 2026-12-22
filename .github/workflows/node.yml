@@ -66,22 +66,26 @@ jobs:
           if [ "${{ steps.has.outputs.lock }}" = "1" ]; then npm ci; else npm install --no-audit --no-fund; fi
 
       - name: Тести
+        id: tests
         if: inputs.run-tests && steps.has.outputs.test == '1'
         continue-on-error: ${{ !inputs.tests-blocking }}
         run: npm test
 
       - name: Збірка
+        id: build
         if: inputs.run-build && steps.has.outputs.build == '1'
         continue-on-error: ${{ !inputs.build-blocking }}
         run: npm run build
 
       - name: Відомі вразливості (npm audit)
+        id: audit
         if: inputs.audit-level != 'none' && steps.has.outputs.lock == '1'
         continue-on-error: ${{ !inputs.audit-blocking }}
         run: npm audit --omit=dev --audit-level=${{ inputs.audit-level }}
 
       # preflight шукає типові дірки (аудит 08): error — блокує, warn — лише в журнал прогону
       - name: preflight
+        id: preflight
         if: steps.has.outputs.preflight != ''
         continue-on-error: ${{ !inputs.preflight-blocking }}
         shell: bash
@@ -91,3 +95,13 @@ jobs:
         if: steps.has.outputs.preflight == ''
         shell: bash
         run: echo "::notice::scripts/preflight.mjs нема в репо — додайте його з шаблону нового проєкту, щоб перевірка дірок працювала"
+
+      # неблокуючі збої — жовтим попередженням у PR, а не лише в журналі (22.12.2026: вразливість ховалась за зеленою галочкою)
+      - name: Попередження
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.tests.outcome }}" = "failure" ]; then echo "::warning::Тести впали (не блокує за налаштуваннями репо)"; fi
+          if [ "${{ steps.build.outcome }}" = "failure" ]; then echo "::warning::Збірка впала — див. журнал кроку «Збірка»"; fi
+          if [ "${{ steps.audit.outcome }}" = "failure" ]; then echo "::warning::npm audit: є вразливості рівня ≥ ${{ inputs.audit-level }} — див. журнал кроку"; fi
+          if [ "${{ steps.preflight.outcome }}" = "failure" ]; then echo "::warning::preflight знайшов error (не блокує за налаштуваннями репо)"; fi

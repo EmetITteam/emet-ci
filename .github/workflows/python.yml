@@ -59,11 +59,13 @@ jobs:
           pip install pytest
 
       - name: Тести
+        id: tests
         if: steps.has.outputs.tests == '1'
         continue-on-error: ${{ !inputs.tests-blocking }}
         run: ${{ inputs.test-command }}
 
       - name: Відомі вразливості (pip-audit)
+        id: audit
         if: inputs.run-pip-audit && steps.has.outputs.req == '1'
         continue-on-error: ${{ !inputs.pip-audit-blocking }}
         run: |
@@ -71,6 +73,7 @@ jobs:
           pip-audit -r "${{ inputs.requirements }}"
 
       - name: preflight
+        id: preflight
         if: steps.has.outputs.preflight != ''
         continue-on-error: ${{ !inputs.preflight-blocking }}
         run: node "${{ steps.has.outputs.preflight }}" "$(git rev-parse --show-toplevel)"
@@ -78,3 +81,12 @@ jobs:
       - name: preflight не підключено
         if: steps.has.outputs.preflight == ''
         run: echo "::notice::scripts/preflight.mjs нема в репо — додайте його з шаблону нового проєкту"
+
+      # неблокуючі збої — жовтим попередженням у PR, а не лише в журналі (22.12.2026: вразливість ховалась за зеленою галочкою)
+      - name: Попередження
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.tests.outcome }}" = "failure" ]; then echo "::warning::Тести впали (не блокує за налаштуваннями репо)"; fi
+          if [ "${{ steps.audit.outcome }}" = "failure" ]; then echo "::warning::pip-audit: є відомі вразливості — див. журнал кроку"; fi
+          if [ "${{ steps.preflight.outcome }}" = "failure" ]; then echo "::warning::preflight знайшов error (не блокує за налаштуваннями репо)"; fi
